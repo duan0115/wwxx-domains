@@ -15,6 +15,9 @@
 
 六个后缀均可：wwxx.uk / kk5.uk / kk0.uk / k5k.uk / xmx.lat / baba.lat。
 
+> **三字及以上域名不用 Git**，直接到 https://dns.wwxx.uk 站内申请即可，
+> 不要为三字域名提 PR（会被校验拒绝）。本仓库只受理两字域名。
+
 ## 规则
 
 - 每人（GitHub ID + WENTIAN 账号双维度）终身限领 1 个 GitHub 通道两字域名；
