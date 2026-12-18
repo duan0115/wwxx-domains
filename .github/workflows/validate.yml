@@ -1,0 +1,33 @@
+name: validate-claim
+# SECURITY: pull_request (not pull_request_target). PR code is never executed:
+# validator comes from the BASE repo checkout, PR checkout is data-only.
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.pull_request.base.sha }}", path: base }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.pull_request.head.sha }}", path: pr }
+      - name: changed files (via API, no shell interpolation of PR text)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/${{ github.repository }}/pulls/$PR/files" \
+            --jq '.[].filename' > /tmp/changed.txt
+          cat /tmp/changed.txt
+      - name: validate
+        env:
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+          AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+        run: |
+          args=()
+          while IFS= read -r f; do args+=(--changed-file "$f"); done < /tmp/changed.txt
+          # account age fetched server-side at merge time too; CI is advisory
+          python3 base/scripts/validate_pr.py --root pr \
+            --author-id "$AUTHOR_ID" --author-login "$AUTHOR_LOGIN" "${args[@]}"
