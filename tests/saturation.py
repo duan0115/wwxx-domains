@@ -76,8 +76,16 @@ check("duplicate json keys", run({F: '{"domain":"ab","domain":"zz",'
       '"suffix":"wwxx.uk","github_id":111,"github_login":"alice",'
       '"purpose":"personal tech blog ok","agree_rules":true}'}), 1)
 check("extra field smuggle", run({F: {**GOOD, "records": []}}), 1)
-check("purpose link spam", run({F: {**GOOD, "purpose": "visit https://evil.example now please"}}), 1)
-check("purpose html", run({F: {**GOOD, "purpose": "<script>alert(1)</script> blog"}}), 1)
+# Purpose arbitrary (2026-12-18): short/link/html-as-text all pass for 180d+
+check("purpose 1 char", run({F: {**GOOD, "purpose": "x"}}), 0)
+check("purpose short cn", run({F: {**GOOD, "purpose": "玩"}}), 0)
+check("purpose link text", run({F: {**GOOD, "purpose": "visit https://evil.example now please"}}), 0)
+check("purpose html text", run({F: {**GOOD, "purpose": "<script>alert(1)</script> blog"}}), 0)
+check("purpose empty", run({F: {**GOOD, "purpose": ""}}), 1)
+check("purpose blank", run({F: {**GOOD, "purpose": "   "}}), 1)
+check("purpose too long", run({F: {**GOOD, "purpose": "x" * 501}}), 1)
+check("purpose control char", run({F: {**GOOD, "purpose": "a\x01b"}}), 1)
+check("purpose non-string", run({F: {**GOOD, "purpose": 123}}), 1)
 check("agree false", run({F: {**GOOD, "agree_rules": False}}), 1)
 check("second lifetime claim", run({F: GOOD}, claims=[
       {"github_id": 111, "domain": "xy", "suffix": "kk5.uk"}]), 1)
