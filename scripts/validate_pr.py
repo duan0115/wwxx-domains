@@ -85,11 +85,14 @@ def main():
         return reject("github_id must equal PR author numeric id")
     if str(data["github_login"]).lower() != a.author_login.lower():
         return reject("github_login must equal PR author")
+    # Purpose is arbitrary (井路 2026-12-18: 满180天尽量通过, 理由可以任意):
+    # any non-empty text passes; only type/length/control chars are checked.
+    # It is data-only (never executed, escaped on display server-side).
     purpose = data["purpose"]
-    if not isinstance(purpose, str) or not (10 <= len(purpose) <= 200):
-        return reject("purpose 10-200 chars, say what the site is")
-    if re.search(r"https?://|[\x00-\x1f<>]", purpose):
-        return reject("purpose: plain text, no links/html")
+    if not isinstance(purpose, str) or not (1 <= len(purpose.strip()) <= 500):
+        return reject("purpose: any non-empty text (1-500 chars)")
+    if re.search(r"[\x00-\x1f\x7f]", purpose):
+        return reject("purpose: no control characters")
     if data["agree_rules"] is not True:
         return reject("agree_rules must be true")
 
