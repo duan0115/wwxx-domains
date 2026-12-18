@@ -53,8 +53,11 @@ def main():
     suffix, name = m.groups()
     if suffix not in SUFFIXES:
         return reject("unknown suffix")
-    if name in RESERVED_2 or any(w in name for w in ABUSE_SUBSTR):
-        return reject("reserved name")
+    # Lottery-pool reserve (井路: 预留两字符搞抽奖): double-char repeats
+    # (aa/bb/11..) and pure-digit pairs (00-99) never via GitHub channel.
+    if name in RESERVED_2 or any(w in name for w in ABUSE_SUBSTR) \
+            or name[0] == name[1] or name.isdigit():
+        return reject("reserved name (incl. lottery-pool reserve)")
 
     root = os.path.realpath(a.root)
     path = os.path.realpath(os.path.join(root, rel))
@@ -102,8 +105,8 @@ def main():
     # Account-age tiers: anti sockpuppet without shutting out real new devs
     if 0 <= a.account_age_days < 30:
         return reject("GitHub account under 30 days")
-    if a.account_age_days < 90:
-        print("MANUAL: account 30-89 days (or age unknown), human review")
+    if a.account_age_days < 180:
+        print("MANUAL: account 30-179 days (or age unknown), human review")
         return 2
     print(f"PASS: {name}.{suffix} for github_id={a.author_id} (auto-eligible)")
     return 0

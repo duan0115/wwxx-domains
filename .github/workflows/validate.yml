@@ -1,33 +1,105 @@
 name: validate-claim
-# SECURITY: pull_request (not pull_request_target). PR code is never executed:
-# validator comes from the BASE repo checkout, PR checkout is data-only.
-on: pull_request
+# SECURITY: pull_request_target runs the BASE workflow with write token for
+# auto-merge. PR code is NEVER checked out or executed: the claim file is
+# fetched via API as data and validated by the base validator only.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
 permissions:
-  contents: read
-  pull-requests: read
+  contents: write
+  pull-requests: write
+concurrency:
+  group: claim-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ github.event.pull_request.base.sha }}", path: base }
-      - uses: actions/checkout@v4
-        with: { ref: "${{ github.event.pull_request.head.sha }}", path: pr }
-      - name: changed files (via API, no shell interpolation of PR text)
+      - name: validate and auto-merge (180d+) / manual (30-179d) / reject (<30d)
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-        run: |
-          gh api "repos/${{ github.repository }}/pulls/$PR/files" \
-            --jq '.[].filename' > /tmp/changed.txt
-          cat /tmp/changed.txt
-      - name: validate
-        env:
+          REPO: ${{ github.repository }}
           AUTHOR_ID: ${{ github.event.pull_request.user.id }}
           AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          args=()
-          while IFS= read -r f; do args+=(--changed-file "$f"); done < /tmp/changed.txt
-          # account age fetched server-side at merge time too; CI is advisory
-          python3 base/scripts/validate_pr.py --root pr \
-            --author-id "$AUTHOR_ID" --author-login "$AUTHOR_LOGIN" "${args[@]}"
+          python3 - <<'PYEOF'
+          import base64, json, os, re, subprocess, sys, urllib.request
+          from datetime import datetime, timezone
+          repo, pr = os.environ["REPO"], os.environ["PR"]
+          tok = os.environ["GH_TOKEN"]
+          def api(path, method="GET", body=None):
+              req = urllib.request.Request("https://api.github.com" + path, method=method,
+                  data=json.dumps(body).encode() if body is not None else None,
+                  headers={"Authorization": "Bearer " + tok, "Accept": "application/vnd.github+json",
+                           "User-Agent": "wwxx-claim-bot"})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, json.loads(r.read() or b"{}")
+              except urllib.error.HTTPError as e:
+                  return e.code, {}
+          def comment(text):
+              api(f"/repos/{repo}/issues/{pr}/comments", "POST", {"body": text})
+          _, files = api(f"/repos/{repo}/pulls/{pr}/files?per_page=100")
+          changed = [f["filename"] for f in files] if isinstance(files, list) else []
+          # fetch the single claim file as DATA only, into a sandbox dir
+          os.makedirs("/tmp/pr", exist_ok=True)
+          for rel in changed:
+              if re.fullmatch(r"domains/[a-z0-9.]+/[a-z0-9]{2}\.json", rel):
+                  _, meta = api(f"/repos/{repo}/contents/{rel}?ref={os.environ['HEAD_SHA']}")
+                  raw = base64.b64decode(meta.get("content", "")) if meta.get("encoding") == "base64" else b""
+                  dest = os.path.join("/tmp/pr", rel)
+                  os.makedirs(os.path.dirname(dest), exist_ok=True)
+                  open(dest, "wb").write(raw[:65536])
+          # existing claims from base checkout (merged = claimed)
+          claims = []
+          for root, _, names in os.walk("base/domains"):
+              for n in names:
+                  if n.endswith(".json"):
+                      try:
+                          d = json.load(open(os.path.join(root, n)))
+                          claims.append({"github_id": d.get("github_id"),
+                                         "domain": d.get("domain"), "suffix": d.get("suffix")})
+                      except Exception:
+                          pass
+          json.dump(claims, open("/tmp/claims.json", "w"))
+          _, user = api(f"/users/{os.environ['AUTHOR_LOGIN']}")
+          age = -1
+          try:
+              created = datetime.fromisoformat(user["created_at"].replace("Z", "+00:00"))
+              age = (datetime.now(timezone.utc) - created).days
+          except Exception:
+              pass
+          cmd = [sys.executable, "base/scripts/validate_pr.py", "--root", "/tmp/pr",
+                 "--author-id", os.environ["AUTHOR_ID"], "--author-login", os.environ["AUTHOR_LOGIN"],
+                 "--account-age-days", str(age), "--existing-claims", "/tmp/claims.json"]
+          for f in changed:
+              cmd += ["--changed-file", f]
+          r = subprocess.run(cmd, capture_output=True, text=True)
+          print(r.stdout, r.stderr)
+          if r.returncode == 0:
+              code, _ = api(f"/repos/{repo}/pulls/{pr}/merge", "PUT",
+                            {"merge_method": "squash",
+                             "commit_title": f"claim: PR #{pr} two-char domain (auto, account {age}d)"})
+              if code == 200:
+                  comment("✅ 校验通过并已自动合并。域名将自动发到你绑定的 WENTIAN 账号（未绑定请先到 https://dns.wwxx.uk 用 GitHub 登录绑定，7 天内绑定自动发放）。/ Approved and auto-merged; the domain will be granted to your bound WENTIAN account.")
+                  # ping Seoul to poll GitHub and grant (payload untrusted, source of truth = GitHub API)
+                  try:
+                      urllib.request.urlopen(urllib.request.Request(
+                          "https://dns.wwxx.uk/api/github-claim", data=b"{}",
+                          headers={"Content-Type": "application/json", "User-Agent": "wwxx-claim-bot"}), timeout=15)
+                  except Exception as e:
+                      print("grant ping failed (poller will catch up):", e)
+              else:
+                  comment("校验通过但自动合并失败（可能与已合并申请冲突），已转人工处理。")
+                  sys.exit(1)
+          elif r.returncode == 2:
+              comment(f"⏳ 校验通过，进入人工审核（GitHub 账号 {age} 天；满 180 天自动合并，30–179 天人工审核）。请耐心等待，勿重复提交。/ Passed validation; manual review (account {age} days).")
+          else:
+              comment("❌ 校验未通过：" + (r.stdout.strip()[:300] or "invalid claim") +
+                      "。请按 README 规则修正后重新提交（一个 PR 只申请一个两字域名、github_id 须为本人数字 ID、保留名不发、终身限领 1 个）。")
+              sys.exit(1)
+          PYEOF

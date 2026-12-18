@@ -47,9 +47,9 @@ def check(name, got, want):
 F = "domains/wwxx.uk/ab.json"
 check("legit old account", run({F: GOOD}), 0)
 check("young 10d sockpuppet", run({F: GOOD}, age=10), 1)
-check("mid 60d -> manual", run({F: GOOD}, age=60), 2)
-check("boundary 89d -> manual", run({F: GOOD}, age=89), 2)
-check("boundary 90d -> auto", run({F: GOOD}, age=90), 0)
+check("mid 90d -> manual", run({F: GOOD}, age=90), 2)
+check("boundary 179d -> manual", run({F: GOOD}, age=179), 2)
+check("boundary 180d -> auto", run({F: GOOD}, age=180), 0)
 check("boundary 30d -> manual", run({F: GOOD}, age=30), 2)
 check("boundary 29d -> reject", run({F: GOOD}, age=29), 1)
 check("impersonate other id", run({F: {**GOOD, "github_id": 222}}), 1)
@@ -86,6 +86,8 @@ check("name already claimed", run({F: GOOD}, claims=[
 check("unicode homoglyph", run({"domains/wwxx.uk/аb.json": GOOD}), 1)
 check("hyphen name", run({"domains/wwxx.uk/a-.json":
       {**GOOD, "domain": "a-"}}), 1)
+check("lottery reserve aa", run({"domains/wwxx.uk/aa.json": {**GOOD, "domain": "aa"}}), 1)
+check("lottery reserve 88", run({"domains/wwxx.uk/88.json": {**GOOD, "domain": "88"}}), 1)
 check("empty PR", run({}), 1)
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
